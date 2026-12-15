@@ -15,7 +15,7 @@ compatibility, or support.
 # flake.nix in your deployment repository
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     infra-auth-modules = {
       url = "github:luofang34/nixos-infra-auth";
       inputs.nixpkgs.follows = "nixpkgs";

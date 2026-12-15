@@ -12,7 +12,7 @@
 {
   networking.hostName = "example-auth";
   nixpkgs.hostPlatform = lib.mkDefault "aarch64-linux";
-  system.stateVersion = "25.11";
+  system.stateVersion = "26.11";
 
   # Eval-safe stubs. A real consumer replaces these with hardware.nix +
   # disko config from their deployment repo.
