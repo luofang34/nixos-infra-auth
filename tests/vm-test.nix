@@ -36,8 +36,6 @@ pkgs.testers.nixosTest {
   nodes.machine = _: {
     imports = infraAuthModules;
 
-    networking.hostName = "infra-auth-vmtest";
-
     # No real DNS, no real secrets, no production hostnames inside the test
     # machine. infra-auth.rauthy/acme stay at their disabled defaults.
   };
@@ -47,7 +45,6 @@ pkgs.testers.nixosTest {
     {
       imports = infraAuthModules;
 
-      networking.hostName = "idp";
       virtualisation.memorySize = 2048;
       environment.systemPackages = [
         pkgs.curl
