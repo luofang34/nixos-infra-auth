@@ -2,13 +2,8 @@ PasswordAuthentication = true
 KbdInteractiveAuthentication = true
 PermitRootLogin = "yes"
 PermitRootLogin yes
-adminPasswordFile
-idmAdminPasswordFile
-kanidmWithSecretProvisioning
-AUTHENTIK_SECRET_KEY
-KANIDM_.*PASSWORD
-KANIDM_.*SECRET
-KANIDM_.*TOKEN
+BOOTSTRAP_ADMIN_PASSWORD_PLAIN
+password_plain
 BEGIN PRIVATE KEY
 BEGIN OPENSSH PRIVATE KEY
 BEGIN RSA PRIVATE KEY

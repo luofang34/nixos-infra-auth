@@ -1,7 +1,7 @@
 # CLAUDE.md — Agent guidance for nixos-infra-auth
 
 This repository provides reusable NixOS modules for self-hosted identity
-infrastructure (Kanidm + nginx/ACME + restic backup). It is consumed as a
+infrastructure (Rauthy + nginx/ACME). It is consumed as a
 flake input by deployment repositories that hold the actual host configs,
 FQDNs, and secrets.
 
@@ -29,13 +29,16 @@ procedures) belong in the consuming private repo, not here.
 These are non-negotiable. They take precedence over apparent shortcuts.
 
 1. **Domain decoupled.** No module hardcodes a specific FQDN. Hosts inject
-   the domain via `infra-auth.kanidm.domain`. DNS records, ACME email, and
-   OIDC origins are derived from that single source.
+   the domain via `infra-auth.rauthy.domain`. The certificate, the WebAuthn
+   relying-party id, and OIDC origins are derived from that single source.
 
 2. **Upstream-friendly.** Modules wrap upstream NixOS modules
-   (`services.kanidm`, `services.nginx`, `security.acme`, ...). No custom
-   systemd units, no overlays, no parallel `nixpkgs` trees. Bumping a
-   consumer's `nixpkgs` should propagate cleanly.
+   (`services.nginx`, `security.acme`, ...) wherever one exists, and use no
+   overlays. Two deliberate exceptions, both because nixpkgs has no
+   `services.rauthy` module and packages Rauthy only in unstable: the
+   Rauthy systemd unit in `modules/rauthy-server.nix`, and the
+   `nixpkgs-unstable` input, which is used for the Rauthy package and
+   nothing else.
 
 3. **Cross-architecture.** Both `aarch64-linux` and `x86_64-linux` are
    first-class. The vmTest runs on Linux; lint runs on every supported
@@ -49,15 +52,21 @@ These are non-negotiable. They take precedence over apparent shortcuts.
 4. If it opens a new TCP port, add it to `policy/allowed-ports.txt` and the
    vmTest firewall assertions.
 
-## Kanidm-specific notes
+## Rauthy-specific notes
 
-- Do **not** enable `services.kanidm.provision` options that take
-  `adminPasswordFile` / `idmAdminPasswordFile`. Combined with
-  `kanidmWithSecretProvisioning` they have previously leaked admin
-  credentials into systemd logs. Consumers bootstrap admin credentials
-  manually on the host, one-shot.
-- Backups embed the Kanidm version in the filename; restore is only valid
-  against a server running the same version.
+- Rauthy refuses to start on unknown or misplaced config keys. A key
+  rendered by `modules/rauthy-server.nix` must exist, in that section, in
+  the reference `config.toml` of every Rauthy version consumers run.
+- No secret may be rendered into `config.toml` (it is in the Nix store).
+  Every secret has an environment override; it belongs in
+  `infra-auth.rauthy.secretsEnvFile`.
+- Bumping `nixpkgs-unstable` upgrades Rauthy for consumers on the default
+  package. Rauthy upgrades migrate the database, are not undone by a NixOS
+  rollback, and some releases only accept an upgrade from the release
+  directly before them. A bump PR states the old and new Rauthy version
+  and quotes the breaking section of the release notes.
+- A database backup is only restorable into the Rauthy version that wrote
+  it, with the encryption key it was made with.
 
 ## Agent boundaries
 

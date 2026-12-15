@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# OIDC discovery smoke test. Verifies that an OIDC RP (e.g. Proxmox) would be
-# able to wire itself up to the identity host. Backend-neutral: different
-# providers mount the discovery document under different prefixes, so try the
-# known locations and use the first that returns a valid OIDC document.
+# OIDC discovery smoke test. Verifies that an OIDC relying party would be
+# able to wire itself up to the identity host. Tries Rauthy's discovery path,
+# then the RFC 8414 root, and uses the first that returns a valid document.
 set -euo pipefail
 
 usage() {
@@ -20,11 +19,8 @@ if ! [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
   exit 2
 fi
 
-# Candidate discovery paths, in order: Rauthy, Kanidm, then the RFC 8414
-# root. The first that returns a valid OIDC JSON document wins.
 candidate_paths=(
   "/auth/v1/.well-known/openid-configuration"
-  "/oauth2/openid/.well-known/openid-configuration"
   "/.well-known/openid-configuration"
 )
 
