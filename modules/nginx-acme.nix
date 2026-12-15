@@ -76,7 +76,6 @@ in
         dnsProvider = cfg.dns01.provider;
         inherit (cfg.dns01) credentialFiles;
         dnsResolver = cfg.dns01.resolver;
-        dnsPropagationCheck = true;
         group = "nginx";
         reloadServices = [ "nginx.service" ];
       };

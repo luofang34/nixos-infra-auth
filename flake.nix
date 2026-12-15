@@ -4,7 +4,7 @@
   inputs = {
     # Single source of truth for nixpkgs. Pinned to the current stable channel.
     # Consumers may override via inputs.nixos-infra-auth.inputs.nixpkgs.follows.
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     # Rauthy is packaged only in nixos-unstable. This input exists for that
     # one package and is the fleet's Rauthy version pin: bumping it is a
