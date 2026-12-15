@@ -1,16 +1,22 @@
 {
-  description = "nixos-infra-auth: portable NixOS modules for self-hosted identity (Kanidm + nginx/ACME + restic backup)";
+  description = "nixos-infra-auth: portable NixOS modules for a self-hosted Rauthy identity provider (Rauthy + nginx/ACME)";
 
   inputs = {
     # Single source of truth for nixpkgs. Pinned to the current stable channel.
     # Consumers may override via inputs.nixos-infra-auth.inputs.nixpkgs.follows.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+
+    # Rauthy is packaged only in nixos-unstable. This input exists for that
+    # one package and is the fleet's Rauthy version pin: bumping it is a
+    # Rauthy upgrade for every consumer that takes the default package.
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
   outputs =
     {
       self,
       nixpkgs,
+      nixpkgs-unstable,
       ...
     }:
     let
@@ -29,20 +35,25 @@
       forEachSystem =
         f: nixpkgs.lib.genAttrs supportedSystems (system: f nixpkgs.legacyPackages.${system});
 
-      # The five auth-specific modules consumers may import individually.
-      # Generic baseline (nix settings, locale, baseline pkgs, sshd defaults)
-      # is delegated to `nixos-infra-common`'s `base` module — consumers are
-      # expected to import that alongside this flake's `default`.
+      rauthyFor = system: nixpkgs-unstable.legacyPackages.${system}.rauthy;
+
+      # Modules consumers may import individually. The generic host baseline
+      # (nix settings, locale, users) is the consumer's own concern.
       moduleFiles = {
         ssh = ./modules/ssh.nix;
         security = ./modules/security.nix;
-        kanidm-server = ./modules/kanidm-server.nix;
+        rauthy-server = ./modules/rauthy-server.nix;
         nginx-acme = ./modules/nginx-acme.nix;
-        backup-kanidm = ./modules/backup-kanidm.nix;
       };
 
-      # The vmTest needs the modules as a list, in import-order.
-      infraAuthModules = builtins.attrValues moduleFiles;
+      # Defaults `infra-auth.rauthy.package` to this flake's pinned Rauthy.
+      rauthyPackageModule =
+        { lib, pkgs, ... }:
+        {
+          infra-auth.rauthy.package = lib.mkDefault (rauthyFor pkgs.stdenv.hostPlatform.system);
+        };
+
+      infraAuthModules = builtins.attrValues moduleFiles ++ [ rauthyPackageModule ];
 
       forbiddenPatternsFile = ./policy/forbidden-patterns.txt;
       allowedPortsFile = ./policy/allowed-ports.txt;
@@ -219,6 +230,7 @@
       formatter = forEachSystem (pkgs: pkgs.nixfmt-rfc-style);
 
       nixosModules = moduleFiles // {
+        rauthy-package = rauthyPackageModule;
         default = {
           imports = infraAuthModules;
         };

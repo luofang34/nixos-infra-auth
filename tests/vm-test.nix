@@ -3,13 +3,14 @@
   infraAuthModules,
 }:
 
-# Baseline NixOS VM test. Boots a single machine that imports the infra-auth
-# modules with Kanidm/ACME/backup disabled, and asserts the firewall posture
-# and basic service state.
+# NixOS VM test with two machines:
 #
-# The test deliberately does NOT enable Kanidm yet — its purpose is to lock
-# in the base policy invariants (ports, sshd, no surprise services) before
-# any production-touching options are turned on.
+# - `machine` imports the modules with everything disabled and locks in the
+#   base policy invariants (ports, sshd, no surprise services).
+# - `idp` runs Rauthy on its embedded database and proves the rendered
+#   config starts, serves OIDC discovery under the configured domain, and
+#   applies the declared clients on first start and again on a restart
+#   against a non-empty database.
 
 let
   inherit (pkgs) lib;
@@ -30,17 +31,70 @@ let
   pyList = ports: "[" + lib.concatStringsSep ", " ports + "]";
 in
 pkgs.testers.nixosTest {
-  name = "infra-auth-baseline";
+  name = "infra-auth";
 
   nodes.machine = _: {
     imports = infraAuthModules;
 
-    networking.hostName = "infra-auth-vmtest";
-
     # No real DNS, no real secrets, no production hostnames inside the test
-    # machine. infra-auth.kanidm/acme/backup all stay at their disabled
-    # defaults from the host-less skeleton.
+    # machine. infra-auth.rauthy/acme stay at their disabled defaults.
   };
+
+  nodes.idp =
+    { pkgs, ... }:
+    {
+      imports = infraAuthModules;
+
+      virtualisation.memorySize = 2048;
+      environment.systemPackages = [
+        pkgs.curl
+        pkgs.jq
+      ];
+
+      # Throwaway values in the shape Rauthy validates; a real host renders
+      # this file from its secret store.
+      environment.etc."rauthy-test.env" = {
+        mode = "0400";
+        user = "rauthy";
+        text = ''
+          ENC_KEYS=vmtest01/MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+          ENC_KEY_ACTIVE=vmtest01
+          HQL_SECRET_RAFT=vmtest-raft-secret-0123456789
+          HQL_SECRET_API=vmtest-api-secret-9876543210
+        '';
+      };
+
+      infra-auth.rauthy = {
+        enable = true;
+        domain = "auth.example.test";
+        database.backend = "hiqlite";
+        secretsEnvFile = "/etc/rauthy-test.env";
+        clients = [
+          {
+            id = "vmtest-app";
+            name = "VM test app";
+            secret = null;
+            redirect_uris = [ "vmtest://oauth/callback" ];
+            enabled = true;
+            flows_enabled = [
+              "authorization_code"
+              "refresh_token"
+            ];
+            access_token_alg = "EdDSA";
+            id_token_alg = "EdDSA";
+            auth_code_lifetime = 60;
+            access_token_lifetime = 600;
+            scopes = [
+              "openid"
+              "email"
+            ];
+            default_scopes = [ "openid" ];
+            challenges = [ "S256" ];
+            force_mfa = false;
+          }
+        ];
+      };
+    };
 
   testScript = ''
     machine.start()
@@ -62,8 +116,8 @@ pkgs.testers.nixosTest {
             f"sshd_config missing expected directive: {needle!r}\n{sshd_config}"
         )
 
-    # Kanidm must NOT be enabled in this baseline.
-    machine.fail("systemctl is-active kanidm.service")
+    # Rauthy must NOT be enabled in this baseline.
+    machine.fail("systemctl is-active rauthy.service")
 
     # nginx must NOT be enabled in this baseline either.
     machine.fail("systemctl is-active nginx.service")
@@ -100,10 +154,53 @@ pkgs.testers.nixosTest {
             )
 
         # Spot-check that some plausibly-bad ports are NOT open.
-        for forbidden in ("dpt:21", "dpt:23", "dpt:3389", "dpt:8443"):
+        for forbidden in ("dpt:21", "dpt:23", "dpt:3389", "dpt:8080", "dpt:8443"):
             assert forbidden not in rules, (
                 f"{label}: unexpected open port matching {forbidden}:\n{rules}"
             )
 
+    # ── idp: Rauthy on its embedded database ──────────────────────────
+    base = "http://127.0.0.1:8080/auth/v1"
+    # Rauthy runs in proxy mode; present the request as the trusted local
+    # proxy would.
+    curl = "curl --silent --show-error --max-time 10 -H 'X-Forwarded-For: 192.0.2.10'"
+    authorize = (
+        base + "/oidc/authorize?response_type=code&scope=openid&state=s"
+        "&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        "&code_challenge_method=S256&redirect_uri=vmtest%3A%2F%2Foauth%2Fcallback"
+    )
+
+    def check_idp() -> None:
+        idp.wait_for_unit("rauthy.service")
+        idp.wait_until_succeeds(f"{curl} --fail -o /dev/null {base}/health", timeout=120)
+
+        issuer = idp.succeed(
+            f"{curl} --fail {base}/.well-known/openid-configuration | jq -r .issuer"
+        ).strip()
+        assert issuer == "https://auth.example.test/auth/v1/", f"issuer {issuer!r}"
+
+        keys = idp.succeed(f"{curl} --fail {base}/oidc/certs | jq '.keys | length'").strip()
+        assert int(keys) >= 1, f"JWKS has {keys} keys"
+
+        known = idp.succeed(
+            f"{curl} -o /dev/null -w '%{{http_code}}' '{authorize}&client_id=vmtest-app'"
+        ).strip()
+        assert known == "200", f"declared client: authorize returned HTTP {known}"
+
+        unknown = idp.succeed(
+            f"{curl} -o /dev/null -w '%{{http_code}}' '{authorize}&client_id=not-declared'"
+        ).strip()
+        assert unknown != "200", "authorize accepted a client that was never declared"
+
+    idp.start()
+    check_idp()
+
+    # Second start, non-empty database: the declared clients are reconciled
+    # again and Rauthy must come back healthy with the same answers.
+    idp.succeed("systemctl restart rauthy.service")
+    check_idp()
+
+    # Rauthy listens on loopback only.
+    idp.succeed("ss -ltn | grep -F '127.0.0.1:8080'")
   '';
 }

@@ -37,21 +37,27 @@
   users.allowNoPasswordLogin = true;
 
   # The option surface this module set exposes. Flip enable flags to true
-  # only when DNS, ACME email, and a real off-host backup target are wired.
+  # only when DNS, the ACME email, and the secrets file are wired.
   infra-auth = {
-    kanidm = {
+    rauthy = {
       enable = false;
       domain = "auth.example.com";
+      database.backend = "hiqlite";
+      # A sops-nix template in a real deployment; see the option description
+      # for the variables it must define.
+      secretsEnvFile = "/run/secrets/rendered/rauthy.env";
+      backup.s3 = {
+        enable = false;
+        url = "https://s3.us-east-2.amazonaws.com";
+        bucket = "example-auth-backups";
+        region = "us-east-2";
+      };
     };
 
     acme = {
       enable = false;
       email = "ops@example.com";
-    };
-
-    backup = {
-      enable = false;
-      destination = "restic:b2:example-bucket/kanidm";
+      dns01.provider = "cloudflare";
     };
   };
 }
